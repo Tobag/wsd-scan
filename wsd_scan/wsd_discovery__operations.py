@@ -65,10 +65,16 @@ def wsd_probe(target_address: str, probe_timeout: int = 3) \
 
     r = send_unicast_soap_msg(target_address, "ws-discovery__probe.xml", fields)
 
-    if r is None:
+    if not r:
+        # Directed probes over HTTP are optional in DPWS; some devices (e.g. Epson ET-3950)
+        # answer with an empty body or a SOAP fault instead of ProbeMatches.
         return None
 
-    x = etree.fromstring(r)
+    try:
+        x = etree.fromstring(r)
+    except etree.XMLSyntaxError:
+        logger.debug("Probe response from %s is not valid XML", target_address)
+        return None
 
     if not wsd_common.record_message_id(wsd_common.get_message_id(x)):
         return None
@@ -130,6 +136,8 @@ def wsd_resolve(target_address: str, target_service: wsd_discovery__structures.T
 def get_device(target_address: str) \
         -> wsd_discovery__structures.TargetService:
     device = wsd_probe(target_address, 10)
+    if device is None:
+        return None
     ok, target = wsd_resolve(target_address, device)
     if ok:
         return target

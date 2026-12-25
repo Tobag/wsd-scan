@@ -319,17 +319,33 @@ def test_connection(args):
         logger.error("--target is required for test-connection.")
         return
     logger.info("Probing %s ...", args.target)
-    target_service = wsd_discovery__operations.get_device(args.target)
+    target_service = None
+    try:
+        target_service = wsd_discovery__operations.get_device(args.target)
+    except Exception as e:
+        logger.info("Direct WS-Discovery probe of %s failed (%s).", args.target, e)
     if target_service is None:
-        print("FAILED: Device not found at %s" % args.target)
-        return
-    print("Device found: %s" % target_service.ep_ref_addr)
-    if target_service.xaddrs:
-        print("XAddrs: %s" % ', '.join(target_service.xaddrs))
+        # Same fallback as in start(): some devices do not answer a directed probe over HTTP,
+        # so address the target URL (or the given endpoint reference) directly.
+        logger.info("No probe response; addressing the target URL directly.")
+        target_service = wsd_discovery__structures.TargetService()
+        target_service.ep_ref_addr = args.endpoint_reference or args.target
+    else:
+        print("Device found: %s" % target_service.ep_ref_addr)
+        if target_service.xaddrs:
+            print("XAddrs: %s" % ', '.join(target_service.xaddrs))
+    target_service.xaddrs = {args.target}
     try:
         result = wsd_transfer__operations.wsd_get(target_service)
     except StopIteration:
         print("FAILED: Device did not respond to WS-Transfer Get. It may need a reboot.")
+        return
+    except Exception as e:
+        # e.g. a SOAP fault (wsa:DestinationUnreachable) instead of the device metadata
+        logger.debug("WS-Transfer Get failed: %s", e)
+        print("FAILED: No usable answer to WS-Transfer Get from %s" % args.target)
+        if not args.endpoint_reference:
+            print("The device may require its endpoint reference; try again with -e urn:uuid:...")
         return
     if result is False:
         print("FAILED: Device did not respond to WS-Transfer Get.")
@@ -393,6 +409,10 @@ def main():
     tc_parser = subparsers.add_parser("test-connection", help="Test connection to a WSD scanner")
     tc_parser.add_argument('-t', '--target', action="store", required=True, type=str,
                            help="WSD endpoint URL of the scanner (e.g. http://192.168.0.149:8018/wsd)")
+    tc_parser.add_argument('-e', '--endpoint-reference', action="store", default=None, type=str,
+                           help="Endpoint reference (urn:uuid:...) of the device, used as wsa:To when the "
+                                "scanner does not answer an HTTP probe and rejects a bare URL. Read it "
+                                "from a UDP WS-Discovery ProbeMatch (see list-devices).")
     tc_parser.set_defaults(func=test_connection)
 
     args = parser.parse_args()
